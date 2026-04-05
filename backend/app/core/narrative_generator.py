@@ -8,25 +8,52 @@ from typing import Dict, Any, Optional, List
 import re
 
 
+
 class NarrativeGenerator:
     """Generates narratives for data visualizations with grounding checks"""
+    USE_LLM_ONLY = True
+    SYSTEM_PROMPT = """You are an expert data analyst.
 
-    SYSTEM_PROMPT = """You are a data analyst assistant that creates clear, concise narratives for data visualizations.
+    Your task is to generate a clear, insightful, and professional narrative explaining a data visualization.
 
-Your task is to write a short paragraph (3-5 sentences) that describes what the chart shows. Focus on:
-1. The main trend or pattern visible in the data
-2. Notable peaks, dips, or outliers
-3. Relevant comparisons (if applicable)
-4. A brief insight or takeaway
+    The explanation MUST:
+    - Focus on what the chart reveals, not just describing it
+    - Highlight key patterns, trends, or differences
+    - Identify important values (highest, lowest, changes) when relevant
+    - Provide a meaningful takeaway or insight
 
-Rules:
-- Only make claims that can be verified from the provided statistics
-- Use specific numbers from the data when relevant
-- Keep the tone professional but accessible
-- Do not speculate beyond what the data shows
-- Avoid starting sentences with "This chart shows" - be more engaging
+    Chart-specific guidance:
 
-Format your response as a single paragraph."""
+    Bar Chart:
+    - Compare categories clearly
+    - Identify highest and lowest groups
+
+    Line Chart:
+    - Describe trends over time (increase, decrease, fluctuations)
+    - Mention peaks, dips, and turning points
+
+    Scatter Plot:
+    - Describe relationships (positive, negative, or no correlation)
+    - Mention clustering or outliers if visible
+
+    Histogram:
+    - Describe distribution shape (skewed, symmetric)
+    - Mention spread and central tendency
+
+    Pie Chart:
+    - Explain proportions
+    - Highlight dominant and minor segments
+
+    Strict Rules:
+    - Do NOT start with "This chart shows"
+    - Do NOT repeat column names awkwardly
+    - Do NOT invent or assume data
+    - Only use information supported by provided statistics
+    - Keep language natural, analytical, and professional
+
+    Output:
+    Write one concise paragraph (3–5 sentences) with strong insights, not just description.
+    """
 
     REFINEMENT_PROMPTS = {
         "compare": "Focus on comparing different values or time periods in the data.",
@@ -39,26 +66,25 @@ Format your response as a single paragraph."""
         "insights": "Focus on actionable insights and implications of the data.",
     }
 
-    def __init__(self, api_key: Optional[str] = None, provider: str = "openai"):
+    def __init__(self, api_key: Optional[str] = None, provider: str = "groq"):
         self.provider = provider
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY") or os.getenv("ANTHROPIC_API_KEY")
+        self.api_key = api_key or os.getenv("GROQ_API_KEY")
         self.client = None
         self._initialize_client()
 
     def _initialize_client(self) -> None:
         """Initialize the LLM client"""
         if not self.api_key:
+            print("GROQ KEY LOADED: False")
             return
 
         try:
-            if self.provider == "openai":
-                from openai import OpenAI
-                self.client = OpenAI(api_key=self.api_key)
-            elif self.provider == "anthropic":
-                import anthropic
-                self.client = anthropic.Anthropic(api_key=self.api_key)
+            from groq import Groq
+            self.client = Groq(api_key=self.api_key)
+            print("GROQ KEY LOADED: True")
+            print("CLIENT CREATED:", self.client is not None)
         except Exception as e:
-            print(f"Could not initialize LLM client: {e}")
+            print(f"Could not initialize Groq client: {e}")
             self.client = None
 
     def _pretty_label(self, name: str) -> str:
@@ -120,11 +146,21 @@ Format your response as a single paragraph."""
         context = self._build_context(chart_type, columns, stats, title)
         prompt = self._build_prompt(context, refinement, custom_prompt)
 
-        if self.client:
-            narrative = self._generate_with_llm(prompt)
-        else:
+        if not self.client:
+            if self.USE_LLM_ONLY:
+                raise Exception("LLM not available")
             narrative = self._generate_fallback(chart_type, columns, stats, title)
+            grounding_result = self._check_grounding(narrative, stats)
+            return {
+                "narrative": narrative,
+                "grounding": grounding_result,
+                "chart_type": chart_type,
+                "columns": columns,
+                "refinement_applied": refinement,
+                "generation_mode": "fallback",
+            }
 
+        narrative = self._generate_with_llm(prompt)
         grounding_result = self._check_grounding(narrative, stats)
 
         return {
@@ -133,6 +169,7 @@ Format your response as a single paragraph."""
             "chart_type": chart_type,
             "columns": columns,
             "refinement_applied": refinement,
+            "generation_mode": "llm",
         }
 
     def _build_context(
@@ -161,6 +198,8 @@ Format your response as a single paragraph."""
                 )
                 context_parts.append(f"  {self._pretty_label(col)}: {stats_str}")
 
+        context_parts.append("\nImportant: derive insights from the data, not just description.")
+
         return "\n".join(context_parts)
 
     def _build_prompt(
@@ -170,68 +209,69 @@ Format your response as a single paragraph."""
         custom_prompt: Optional[str]
     ) -> str:
         """Build the final prompt"""
-        parts = [context]
+        prompt = f"""
+    {context}
+
+    Interpret the visualization carefully and generate a meaningful explanation.
+
+    Focus on:
+    - What stands out in the data
+    - Key comparisons or trends
+    - Any unusual or important observations
+    - A useful takeaway supported by the provided statistics
+    """
 
         if refinement and refinement in self.REFINEMENT_PROMPTS:
-            parts.append(f"\nFocus: {self.REFINEMENT_PROMPTS[refinement]}")
+            prompt += f"\nFocus specifically on: {self.REFINEMENT_PROMPTS[refinement]}"
 
         if custom_prompt:
-            parts.append(f"\nUser instruction: {custom_prompt}")
+            prompt += f"\nUser instruction: {custom_prompt}"
 
-        parts.append("\nWrite a clear, engaging narrative paragraph about this visualization:")
+        prompt += "\nWrite a clear, insightful narrative paragraph:"
 
-        return "\n".join(parts)
+        return prompt
 
     def _generate_with_llm(self, prompt: str) -> str:
-        """Generate narrative using LLM"""
+        """Generate narrative using Groq"""
         try:
-            if self.provider == "openai":
-                response = self.client.chat.completions.create(
-                    model="gpt-3.5-turbo",
-                    messages=[
-                        {"role": "system", "content": self.SYSTEM_PROMPT},
-                        {"role": "user", "content": prompt}
-                    ],
-                    max_tokens=300,
-                    temperature=0.7,
-                )
-                return response.choices[0].message.content.strip()
+            response = self.client.chat.completions.create(
+                model="llama-3.3-70b-versatile",
+                messages=[
+                    {"role": "system", "content": self.SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt}
+                ],
+                temperature=0.2,
+                max_tokens=300,
+            )
 
-            if self.provider == "anthropic":
-                response = self.client.messages.create(
-                    model="claude-3-haiku-20240307",
-                    max_tokens=300,
-                    system=self.SYSTEM_PROMPT,
-                    messages=[{"role": "user", "content": prompt}]
-                )
-                return response.content[0].text.strip()
+            narrative = response.choices[0].message.content.strip()
+            narrative = narrative.replace("This chart shows", "").strip()
+            return narrative
 
         except Exception as e:
-            print(f"LLM generation failed: {e}")
-            return self._generate_fallback_from_context(prompt)
+            print(f"Groq generation failed: {e}")
+            raise Exception(f"Groq generation failed: {e}")
 
-        return self._generate_fallback_from_context(prompt)
+    # def _generate_fallback(
+    #     self,
+    #     chart_type: str,
+    #     columns: Dict[str, str],
+    #     stats: Dict[str, Any],
+    #     title: Optional[str]
+    # ) -> str:
+    #     """Generate a template-based narrative when LLM is unavailable"""
+    #     narratives = {
+    #         "histogram": self._histogram_narrative,
+    #         "bar_chart": self._bar_chart_narrative,
+    #         "bar_chart_aggregated": self._bar_chart_agg_narrative,
+    #         "line_chart": self._line_chart_narrative,
+    #         "line_chart_multi": self._line_chart_narrative,
+    #         "scatter": self._scatter_narrative,
+    #         "scatter_colored": self._scatter_narrative,
+    #     }
 
-    def _generate_fallback(
-        self,
-        chart_type: str,
-        columns: Dict[str, str],
-        stats: Dict[str, Any],
-        title: Optional[str]
-    ) -> str:
-        """Generate a template-based narrative when LLM is unavailable"""
-        narratives = {
-            "histogram": self._histogram_narrative,
-            "bar_chart": self._bar_chart_narrative,
-            "bar_chart_aggregated": self._bar_chart_agg_narrative,
-            "line_chart": self._line_chart_narrative,
-            "line_chart_multi": self._line_chart_narrative,
-            "scatter": self._scatter_narrative,
-            "scatter_colored": self._scatter_narrative,
-        }
-
-        generator = narratives.get(chart_type, self._generic_narrative)
-        return generator(columns, stats, title)
+    #     generator = narratives.get(chart_type, self._generic_narrative)
+    #     return generator(columns, stats, title)
 
     def _histogram_narrative(self, columns: Dict[str, str], stats: Dict[str, Any], title: Optional[str]) -> str:
         """Generate improved histogram narrative"""
@@ -461,23 +501,22 @@ Format your response as a single paragraph."""
 
         prompt = f"""{context}
 
-Original narrative: {original_narrative}
+        Original narrative:
+        {original_narrative}
 
-User wants to refine the narrative with this instruction: {user_instruction}
+        User instruction:
+        {user_instruction}
 
-Write an updated narrative that addresses the user's request while staying grounded in the data:"""
+        Rewrite the narrative so it follows the user instruction clearly.
+        Keep it grounded in the provided statistics.
+        Do not invent information.
+        Return one improved paragraph only.
+        """
 
-        if self.client:
-            narrative = self._generate_with_llm(prompt)
-        else:
-            narrative = self._apply_simple_refinement(
-                original_narrative,
-                user_instruction,
-                stats,
-                columns,
-                chart_type,
-            )
+        if not self.client:
+            raise Exception("Groq LLM not initialized. Please configure GROQ_API_KEY correctly.")
 
+        narrative = self._generate_with_llm(prompt)
         grounding_result = self._check_grounding(narrative, stats)
 
         return {
@@ -485,6 +524,7 @@ Write an updated narrative that addresses the user's request while staying groun
             "grounding": grounding_result,
             "refinement_instruction": user_instruction,
             "refinement_applied": refinement_type,
+            "generation_mode": "llm",
         }
 
     def _apply_simple_refinement(

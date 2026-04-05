@@ -176,6 +176,8 @@ export async function cleanData(
   cleaning_log: unknown[];
   rows_before: number;
   rows_after: number;
+  columns_before: number;
+  columns_after: number;
 }> {
   const response = await fetch(`${API_BASE}/clean`, {
     method: 'POST',
@@ -208,6 +210,20 @@ export async function getDataPreview(
   if (!response.ok) {
     const error = await response.json();
     throw new Error(error.detail || 'Failed to get data preview');
+  }
+
+  return response.json();
+}
+
+export async function getColumnTypes(sessionId: string): Promise<{
+  column_types: Record<string, string>;
+  summary: Record<string, unknown>;
+}> {
+  const response = await fetch(`${API_BASE}/types/${sessionId}`);
+
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.detail || 'Failed to get column types');
   }
 
   return response.json();

@@ -71,6 +71,7 @@ export interface ChartRecommendation {
   columns: Record<string, string>;
   title: string;
   priority: number;
+  reason?: string;
 }
 
 export interface ChartResponse {
@@ -84,6 +85,7 @@ export interface NarrativeResponse {
     is_grounded: boolean;
     warnings: string[];
     verified_claims: string[];
+    accuracy_score: number;
   };
   chart_type: string;
   columns: Record<string, string>;
@@ -96,6 +98,13 @@ export interface NarrativeResponse {
     avg_sentence_length: number;
     risk_warnings: string[];
   };
+
+  alignment?: {
+    alignment_score: number;
+    strengths: string[];
+    issues: string[];
+    is_well_aligned: boolean;
+  };
 }
 
 export interface PIIReport {
@@ -104,4 +113,9 @@ export interface PIIReport {
   pii_columns: string[];
   details: Record<string, string[]>;
   recommendation: string;
+}
+
+export interface ColumnTypeResponse {
+  column_types: Record<string, string>;
+  summary: Record<string, unknown>;
 }

@@ -34,16 +34,35 @@ class DataProfiler:
         
         return self.profile
     
+    def _is_effectively_missing(self, value):
+        """Treat common placeholder strings as missing too."""
+        if pd.isna(value):
+            return True
+
+        if isinstance(value, str):
+            return value.strip().lower() in {"", "na", "n/a", "null", "none", "nan", "?"}
+
+        return False
+    
     def _generate_overview(self) -> Dict[str, Any]:
         """Generate dataset overview"""
+        total_cells = len(self.df) * len(self.df.columns)
+
+        missing_cells = int(
+            self.df.applymap(self._is_effectively_missing).sum().sum()
+        )
+
+        missing_percentage = round(
+            (missing_cells / total_cells) * 100 if total_cells > 0 else 0,
+            2
+        )
+
         return {
             "rows": len(self.df),
             "columns": len(self.df.columns),
-            "total_cells": len(self.df) * len(self.df.columns),
-            "missing_cells": int(self.df.isnull().sum().sum()),
-            "missing_percentage": round(
-                self.df.isnull().sum().sum() / (len(self.df) * len(self.df.columns)) * 100, 2
-            ),
+            "total_cells": total_cells,
+            "missing_cells": missing_cells,
+            "missing_percentage": missing_percentage,
             "duplicate_rows": int(self.df.duplicated().sum()),
             "memory_usage_mb": round(self.df.memory_usage(deep=True).sum() / (1024 * 1024), 2),
         }
@@ -84,23 +103,29 @@ class DataProfiler:
     def _compute_quality_score(self) -> Dict[str, Any]:
         """Compute data quality score"""
         scores = {}
-        
-        # Completeness score (100 - missing %)
-        completeness = 100 - (self.df.isnull().sum().sum() / (len(self.df) * len(self.df.columns)) * 100)
+
+        total_cells = len(self.df) * len(self.df.columns)
+        missing_cells = int(
+            self.df.applymap(self._is_effectively_missing).sum().sum()
+        )
+
+        # Completeness score
+        completeness = 100 - ((missing_cells / total_cells) * 100 if total_cells > 0 else 0)
         scores["completeness"] = round(completeness, 1)
-        
-        # Uniqueness score (based on duplicate rows)
-        uniqueness = 100 - (self.df.duplicated().sum() / len(self.df) * 100)
+
+        # Uniqueness score
+        uniqueness = 100 - ((self.df.duplicated().sum() / len(self.df)) * 100 if len(self.df) > 0 else 0)
         scores["uniqueness"] = round(uniqueness, 1)
-        
-        # Validity score (placeholder - would need domain rules)
+
+        # Validity score
         scores["validity"] = 100.0
-        
+
         # Overall score
         scores["overall"] = round(
-            (scores["completeness"] * 0.4 + scores["uniqueness"] * 0.3 + scores["validity"] * 0.3), 1
+            (scores["completeness"] * 0.4 + scores["uniqueness"] * 0.3 + scores["validity"] * 0.3),
+            1
         )
-        
+
         return scores
     
     def _generate_recommendations(self, column_types: Dict[str, str]) -> List[str]:
@@ -108,7 +133,13 @@ class DataProfiler:
         recommendations = []
         
         # Check for missing values
-        missing_pct = self.df.isnull().sum().sum() / (len(self.df) * len(self.df.columns)) * 100
+        missing_cells = int(
+            self.df.applymap(self._is_effectively_missing).sum().sum()
+        )
+
+        total_cells = len(self.df) * len(self.df.columns)
+
+        missing_pct = (missing_cells / total_cells * 100) if total_cells > 0 else 0
         if missing_pct > 5:
             recommendations.append(
                 f"Consider handling missing values ({missing_pct:.1f}% of data is missing)"
@@ -152,14 +183,15 @@ class DataProfiler:
         
         series = self.df[column]
         col_type = self.type_detector._detect_column_type(column)
+        effective_null_count = int(series.apply(self._is_effectively_missing).sum())
         
         profile = {
             "name": column,
             "type": col_type,
             "dtype": str(series.dtype),
             "count": len(series),
-            "null_count": int(series.isnull().sum()),
-            "null_percentage": round(series.isnull().sum() / len(series) * 100, 2),
+            "null_count": effective_null_count,
+            "null_percentage": round((effective_null_count / len(series)) * 100 if len(series) > 0 else 0, 2),
             "unique_count": int(series.nunique()),
             "unique_percentage": round(series.nunique() / len(series) * 100, 2),
         }

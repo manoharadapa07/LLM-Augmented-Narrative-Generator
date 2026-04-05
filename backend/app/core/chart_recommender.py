@@ -35,31 +35,44 @@ class ChartRecommender:
     def recommend_charts(self, max_recommendations: int = 5) -> List[Dict[str, Any]]:
         """Generate chart recommendations based on data"""
         self.recommendations = []
-        
+
         # Get columns by type
         numeric_cols = [c for c, t in self.column_types.items() if t == "numeric"]
         categorical_cols = [c for c, t in self.column_types.items() if t == "categorical"]
         temporal_cols = [c for c, t in self.column_types.items() if t == "temporal"]
-        
+
         # 1. Single numeric column - Histogram
         for col in numeric_cols[:2]:
             self._add_recommendation(
                 "histogram",
                 {"x": col},
                 f"Distribution of {col}",
-                priority=3
+                priority=3,
+                reason="Best for showing the distribution of a single numeric variable."
             )
-        
+
         # 2. Single categorical - Bar chart
         for col in categorical_cols[:2]:
-            if self.df[col].nunique() <= 20:
+            unique_count = self.df[col].nunique()
+            if unique_count <= 20:
                 self._add_recommendation(
                     "bar_chart",
                     {"x": col},
                     f"Count by {col}",
-                    priority=3
+                    priority=3,
+                    reason="Useful for comparing counts across categories."
                 )
-        
+
+                # Pie chart recommendation for smaller category counts
+                if 2 <= unique_count <= 8:
+                    self._add_recommendation(
+                        "pie_chart",
+                        {"category": col},
+                        f"Share of {col}",
+                        priority=2,
+                        reason="Good for showing part-to-whole composition when the number of categories is small."
+                    )
+
         # 3. Temporal + Numeric - Line chart
         for temp_col in temporal_cols[:1]:
             for num_col in numeric_cols[:2]:
@@ -67,10 +80,11 @@ class ChartRecommender:
                     "line_chart",
                     {"x": temp_col, "y": num_col},
                     f"{num_col} over {temp_col}",
-                    priority=5
+                    priority=5,
+                    reason="Best for showing how a numeric value changes over time."
                 )
-        
-        # 4. Categorical + Numeric - Bar chart
+
+        # 4. Categorical + Numeric - Aggregated bar chart
         for cat_col in categorical_cols[:2]:
             for num_col in numeric_cols[:2]:
                 if self.df[cat_col].nunique() <= 15:
@@ -78,18 +92,20 @@ class ChartRecommender:
                         "bar_chart_aggregated",
                         {"x": cat_col, "y": num_col, "agg": "mean"},
                         f"Average {num_col} by {cat_col}",
-                        priority=4
+                        priority=4,
+                        reason="Useful for comparing average numeric values across categories."
                     )
-        
+
         # 5. Numeric + Numeric - Scatter plot
         if len(numeric_cols) >= 2:
             self._add_recommendation(
                 "scatter",
                 {"x": numeric_cols[0], "y": numeric_cols[1]},
                 f"{numeric_cols[0]} vs {numeric_cols[1]}",
-                priority=4
+                priority=4,
+                reason="Helps identify relationships, clusters, and outliers between two numeric variables."
             )
-        
+
         # 6. Temporal + Numeric + Categorical - Multi-line chart
         if temporal_cols and numeric_cols and categorical_cols:
             cat_col = categorical_cols[0]
@@ -98,9 +114,10 @@ class ChartRecommender:
                     "line_chart_multi",
                     {"x": temporal_cols[0], "y": numeric_cols[0], "color": cat_col},
                     f"{numeric_cols[0]} over time by {cat_col}",
-                    priority=5
+                    priority=5,
+                    reason="Useful for comparing how different categories change over time."
                 )
-        
+
         # 7. Scatter with color
         if len(numeric_cols) >= 2 and categorical_cols:
             cat_col = categorical_cols[0]
@@ -109,21 +126,29 @@ class ChartRecommender:
                     "scatter_colored",
                     {"x": numeric_cols[0], "y": numeric_cols[1], "color": cat_col},
                     f"{numeric_cols[0]} vs {numeric_cols[1]} by {cat_col}",
-                    priority=4
+                    priority=4,
+                    reason="Adds category-based grouping to a scatter plot for easier comparison."
                 )
-        
+
         # Sort by priority and return top recommendations
         self.recommendations.sort(key=lambda x: x["priority"], reverse=True)
         return self.recommendations[:max_recommendations]
     
-    def _add_recommendation(self, chart_type: str, columns: Dict[str, str], 
-                           title: str, priority: int):
+    def _add_recommendation(
+    self,
+    chart_type: str,
+    columns: Dict[str, str],
+    title: str,
+    priority: int,
+    reason: Optional[str] = None
+    ):
         """Add a chart recommendation"""
         self.recommendations.append({
             "chart_type": chart_type,
             "columns": columns,
             "title": title,
             "priority": priority,
+            "reason": reason,
         })
     
     def generate_chart(self, chart_type: str, columns: Dict[str, str], 
@@ -149,6 +174,7 @@ class ChartRecommender:
             "line_chart_multi": self._line_chart_multi,
             "scatter": self._scatter,
             "scatter_colored": self._scatter_colored,
+            "pie_chart": self._pie_chart,
             "boxplot": self._boxplot,
             "boxplot_grouped": self._boxplot_grouped,
             "area_chart": self._area_chart,
@@ -211,6 +237,31 @@ class ChartRecommender:
                 alt.Tooltip(f"{agg}({y_col}):Q", format=".2f")
             ]
         ).properties(title=title or f"{agg.capitalize()} {y_col} by {x_col}")
+    
+    
+    def _pie_chart(self, df: pd.DataFrame, columns: Dict[str, str],
+               title: Optional[str], **kwargs) -> alt.Chart:
+        """Generate pie chart"""
+        category_col = columns.get("category")
+
+        counts = (
+            df[category_col]
+            .fillna("Unknown")
+            .value_counts()
+            .reset_index()
+        )
+        counts.columns = [category_col, "count"]
+
+        return alt.Chart(counts).mark_arc(outerRadius=140).encode(
+            theta=alt.Theta(field="count", type="quantitative"),
+            color=alt.Color(f"{category_col}:N", title=category_col),
+            tooltip=[
+                alt.Tooltip(f"{category_col}:N", title=category_col),
+                alt.Tooltip("count:Q", title="Count")
+            ]
+        ).properties(title=title or f"Share of {category_col}")
+
+
     
     def _line_chart(self, df: pd.DataFrame, columns: Dict[str, str], 
                     title: Optional[str], **kwargs) -> alt.Chart:

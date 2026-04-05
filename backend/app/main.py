@@ -11,6 +11,25 @@ from typing import Dict, List, Any, Optional
 import pandas as pd
 import json
 import os
+import math
+from dotenv import load_dotenv
+load_dotenv()
+
+
+def sanitize_for_json(obj):
+    """Recursively replace NaN/Infinity with None so FastAPI can return JSON safely."""
+    if isinstance(obj, dict):
+        return {k: sanitize_for_json(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [sanitize_for_json(v) for v in obj]
+    if isinstance(obj, tuple):
+        return [sanitize_for_json(v) for v in obj]
+    if isinstance(obj, float):
+        if math.isnan(obj) or math.isinf(obj):
+            return None
+        return obj
+    return obj
+
 
 from app.core.data_ingestion import DataIngestion
 from app.core.profiling import DataProfiler
@@ -137,7 +156,7 @@ async def get_profile(session_id: str):
         profiler = DataProfiler(df)
         profile = profiler.generate_profile()
         
-        return profile
+        return sanitize_for_json(profile)
     
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -200,6 +219,7 @@ async def mask_pii(request: MaskingRequest):
         }
     
     except Exception as e:
+        print("NARRATIVE GENERATION ERROR:", repr(e))
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -243,10 +263,10 @@ async def recommend_charts(session_id: str, max_charts: int = Query(default=5, l
         recommender = ChartRecommender(df)
         recommendations = recommender.recommend_charts(max_recommendations=max_charts)
         
-        return {
+        return sanitize_for_json({
             "session_id": session_id,
             "recommendations": recommendations,
-        }
+        })
     
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -272,10 +292,10 @@ async def generate_chart(request: ChartRequest):
         # Get summary stats for the chart
         stats = recommender.get_chart_summary_stats(request.columns)
         
-        return {
+        return sanitize_for_json({
             "chart_spec": chart_spec,
             "stats": stats,
-        }
+        })
     
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -307,7 +327,7 @@ async def generate_narrative(request: NarrativeRequest):
 
         result["evaluation"] = evaluator.evaluate(result.get("narrative", ""))
 
-        return result
+        return sanitize_for_json(result)
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -338,7 +358,7 @@ async def refine_narrative(request: RefineNarrativeRequest):
 
         result["evaluation"] = evaluator.evaluate(result.get("narrative", ""))
 
-        return result
+        return sanitize_for_json(result)
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -360,12 +380,13 @@ async def get_data_preview(session_id: str, rows: int = Query(default=20, le=100
             if pd.api.types.is_datetime64_any_dtype(preview_df[col]):
                 preview_df[col] = preview_df[col].astype(str)
         
-        return {
+        preview_payload = {
             "columns": preview_df.columns.tolist(),
-            "data": preview_df.fillna("").to_dict(orient="records"),
+            "data": preview_df.replace({pd.NA: "", float("inf"): "", float("-inf"): ""}).fillna("").to_dict(orient="records"),
             "total_rows": len(df),
             "preview_rows": len(preview_df),
         }
+        return sanitize_for_json(preview_payload)
     
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -384,10 +405,10 @@ async def get_column_types(session_id: str):
         types = detector.detect_all()
         summary = detector.get_summary()
         
-        return {
+        return sanitize_for_json ({
             "column_types": types,
             "summary": summary,
-        }
+        })
     
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   BarChart3,
@@ -9,7 +9,7 @@ import {
   ChevronLeft,
   Sparkles,
 } from 'lucide-react';
-import { FileUpload, DataPreview, ChartPanel, NarrativePanel } from './components';
+import { FileUpload, DataPreview, ChartPanel, NarrativePanel, ManualChartBuilder } from './components';
 import * as api from './api';
 import type {
   UploadResponse,
@@ -25,6 +25,8 @@ function App() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [uploadData, setUploadData] = useState<UploadResponse | null>(null);
   const [profile, setProfile] = useState<ProfileResponse | null>(null);
+  const [preCleanProfile, setPreCleanProfile] = useState<ProfileResponse | null>(null);
+  const [postCleanProfile, setPostCleanProfile] = useState<ProfileResponse | null>(null);
 
   const [recommendations, setRecommendations] = useState<ChartRecommendation[]>([]);
   const [currentChart, setCurrentChart] = useState<ChartResponse | null>(null);
@@ -32,12 +34,23 @@ function App() {
     useState<ChartRecommendation | null>(null);
 
   const [narrative, setNarrative] = useState<NarrativeResponse | null>(null);
+  //const [cleaningMessage, setCleaningMessage] = useState<string | null>(null);
+  const [cleaningResult, setCleaningResult] = useState<{
+  message: string;
+  cleaning_log: unknown[];
+  rows_before: number;
+  rows_after: number;
+  columns_before?: number;
+  columns_after?: number;
+} | null>(null);
+  const [chartFilter, setChartFilter] = useState<string>('all');
 
   const [activeTab, setActiveTab] = useState<Tab>('upload');
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);
   const [isLoadingChart, setIsLoadingChart] = useState(false);
   const [isLoadingNarrative, setIsLoadingNarrative] = useState(false);
+  const [columnTypes, setColumnTypes] = useState<Record<string, string>>({});
 
   const chartRequestIdRef = useRef(0);
 
@@ -85,13 +98,42 @@ function App() {
 
         setIsLoadingProfile(true);
 
-        const [profileResult, recsResult] = await Promise.all([
+        // Step 1: get profile BEFORE cleaning
+        const rawProfile = await api.getProfile(result.session_id);
+        setPreCleanProfile(rawProfile);
+
+        // Step 2: clean dataset after upload
+        const cleanResult = await api.cleanData(result.session_id, {
+          remove_duplicates: true,
+          trim_strings: true,
+          handle_missing: 'fill',
+          standardize_column_names: true,
+          convert_types: true,
+          normalize_missing_tokens: true,
+        });
+
+        setCleaningResult(cleanResult);
+        console.log('CLEAN RESULT:', cleanResult);
+        //setCleaningMessage('Dataset uploaded and cleaned successfully.');
+
+        // Step 3: reload profile/recommendations/types/preview AFTER cleaning
+        const [cleanedProfile, recsResult, typeResult, previewResult] = await Promise.all([
           api.getProfile(result.session_id),
           api.getChartRecommendations(result.session_id),
+          api.getColumnTypes(result.session_id),
+          api.getDataPreview(result.session_id),
         ]);
 
-        setProfile(profileResult);
+        setPostCleanProfile(cleanedProfile);
+        setProfile(cleanedProfile);
         setRecommendations(recsResult.recommendations);
+        setColumnTypes(typeResult.column_types);
+
+        // update preview after cleaning
+        setUploadData({
+          ...result,
+          preview: previewResult,
+        });
 
         if (recsResult.recommendations.length > 0) {
           const firstRec = recsResult.recommendations[0];
@@ -184,15 +226,21 @@ function App() {
     setSessionId(null);
     setUploadData(null);
     setProfile(null);
+    setPreCleanProfile(null);
+    setPostCleanProfile(null);
     setRecommendations([]);
     setCurrentChart(null);
     setSelectedRecommendation(null);
     setNarrative(null);
+    //setCleaningMessage(null);
+    setCleaningResult(null);
+    setChartFilter('all');
     setActiveTab('upload');
     setIsLoading(false);
     setIsLoadingProfile(false);
     setIsLoadingChart(false);
     setIsLoadingNarrative(false);
+    setColumnTypes({});
   };
 
   const handleTabChange = async (tab: Tab) => {
@@ -215,6 +263,11 @@ function App() {
       setSelectedRecommendation(recommendations[0]);
     }
   }, [recommendations, selectedRecommendation]);
+
+  const filteredRecommendations = useMemo(() => {
+    if (chartFilter === 'all') return recommendations;
+    return recommendations.filter((rec) => rec.chart_type === chartFilter);
+  }, [recommendations, chartFilter]);
 
   const tabs: { id: Tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'upload', label: 'Upload', icon: Upload },
@@ -386,6 +439,87 @@ function App() {
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: 20 }}
             >
+              {cleaningResult && (
+                <div className="mb-6 p-4 rounded-xl bg-teal/10 border border-teal/30">
+                  <p className="text-teal font-medium">{cleaningResult.message}</p>
+
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm text-steel">
+                    <p>
+                      <span className="font-semibold text-silver">Rows:</span>{' '}
+                      {cleaningResult.rows_before} → {cleaningResult.rows_after}
+                    </p>
+                    {typeof cleaningResult.columns_before === 'number' &&
+                      typeof cleaningResult.columns_after === 'number' && (
+                        <p>
+                          <span className="font-semibold text-silver">Columns:</span>{' '}
+                          {cleaningResult.columns_before} → {cleaningResult.columns_after}
+                        </p>
+                      )}
+                  </div>
+
+                  {Array.isArray(cleaningResult.cleaning_log) &&
+                    cleaningResult.cleaning_log.length > 0 && (
+                      <div className="mt-4">
+                        <p className="text-sm font-semibold text-silver mb-2">Cleaning Log</p>
+                        <ul className="space-y-1 text-sm text-steel">
+                          {cleaningResult.cleaning_log.map((item, index) => {
+                            const logItem = item as Record<string, unknown>;
+                            return (
+                              <li key={index}>
+                                • <span className="text-silver font-medium">{String(logItem.action ?? 'step')}</span>
+                                {logItem.details ? ` — ${String(logItem.details)}` : ''}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+                </div>
+              )}
+              {/* {cleaningMessage && (
+                <div className="mb-4 p-3 rounded-xl bg-teal/10 border border-teal/30 text-teal text-sm">
+                  {cleaningMessage}
+                </div>
+              )} */}
+              {preCleanProfile && postCleanProfile && (
+                <div className="mb-6 p-4 rounded-xl bg-navy/50 border border-steel/20">
+                  <p className="text-silver font-semibold mb-3">Before vs After Cleaning</p>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                    <div className="p-3 rounded-lg bg-coral/10 border border-coral/20">
+                      <p className="font-medium text-coral mb-2">Before Cleaning</p>
+                      <p className="text-steel">
+                        Missing Cells: {preCleanProfile.overview?.missing_cells ?? 0}
+                      </p>
+                      <p className="text-steel">
+                        Missing %: {preCleanProfile.overview?.missing_percentage ?? 0}%
+                      </p>
+                      <p className="text-steel">
+                        Duplicate Rows: {preCleanProfile.overview?.duplicate_rows ?? 0}
+                      </p>
+                      <p className="text-steel">
+                        Completeness: {preCleanProfile.quality_score?.completeness ?? 0}%
+                      </p>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-teal/10 border border-teal/20">
+                      <p className="font-medium text-teal mb-2">After Cleaning</p>
+                      <p className="text-steel">
+                        Missing Cells: {postCleanProfile.overview?.missing_cells ?? 0}
+                      </p>
+                      <p className="text-steel">
+                        Missing %: {postCleanProfile.overview?.missing_percentage ?? 0}%
+                      </p>
+                      <p className="text-steel">
+                        Duplicate Rows: {postCleanProfile.overview?.duplicate_rows ?? 0}
+                      </p>
+                      <p className="text-steel">
+                        Completeness: {postCleanProfile.quality_score?.completeness ?? 0}%
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
               <DataPreview
                 uploadData={uploadData}
                 profile={profile}
@@ -401,13 +535,25 @@ function App() {
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: 20 }}
             >
-              <ChartPanel
-                recommendations={recommendations}
-                onSelectChart={handleSelectChart}
-                currentChart={currentChart}
-                selectedRecommendation={selectedRecommendation}
-                isLoading={isLoadingChart}
-              />
+              <div className="space-y-6">
+                <ManualChartBuilder
+                  sessionId={sessionId}
+                  columnTypes={columnTypes}
+                  isLoading={isLoadingChart}
+                  onGenerateCustomChart={handleSelectChart}
+                />
+
+                <ChartPanel
+                  recommendations={filteredRecommendations}
+                  allRecommendations={recommendations}
+                  chartFilter={chartFilter}
+                  onFilterChange={setChartFilter}
+                  onSelectChart={handleSelectChart}
+                  currentChart={currentChart}
+                  selectedRecommendation={selectedRecommendation}
+                  isLoading={isLoadingChart}
+                />
+              </div>
             </motion.div>
           )}
 
@@ -419,15 +565,25 @@ function App() {
               exit={{ opacity: 0, x: 20 }}
             >
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div>
-                  <ChartPanel
-                    recommendations={recommendations}
-                    onSelectChart={handleSelectChart}
-                    currentChart={currentChart}
-                    selectedRecommendation={selectedRecommendation}
-                    isLoading={isLoadingChart}
-                  />
-                </div>
+                <div className="space-y-6">
+                    <ManualChartBuilder
+                      sessionId={sessionId}
+                      columnTypes={columnTypes}
+                      isLoading={isLoadingChart}
+                      onGenerateCustomChart={handleSelectChart}
+                    />
+
+                    <ChartPanel
+                      recommendations={filteredRecommendations}
+                      allRecommendations={recommendations}
+                      chartFilter={chartFilter}
+                      onFilterChange={setChartFilter}
+                      onSelectChart={handleSelectChart}
+                      currentChart={currentChart}
+                      selectedRecommendation={selectedRecommendation}
+                      isLoading={isLoadingChart}
+                    />
+                  </div>
 
                 <div>
                   <NarrativePanel

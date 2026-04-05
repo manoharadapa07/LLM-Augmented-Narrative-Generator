@@ -125,6 +125,35 @@ export function NarrativePanel({
                 </p>
               </motion.div>
 
+              {/* Narrative Grounding Accuracy */}
+              {narrative?.grounding && (
+                <div className="mt-6 p-4 rounded-xl bg-navy/50 border border-steel/20">
+                  <h4 className="text-sm font-semibold text-silver mb-3">
+                    Narrative Grounding Accuracy
+                  </h4>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="p-3 rounded-lg bg-teal/10 border border-teal/20">
+                      <p className="text-xs text-steel">Accuracy</p>
+                      <p className="text-xl font-bold text-teal">
+                        {narrative.grounding.accuracy_score}%
+                      </p>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-midnight/40 border border-steel/20">
+                      <p className="text-xs text-steel">Grounded</p>
+                      <p
+                        className={`text-xl font-bold ${
+                          narrative.grounding.is_grounded ? 'text-teal' : 'text-coral'
+                        }`}
+                      >
+                        {narrative.grounding.is_grounded ? 'Yes' : 'No'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Grounding Status */}
               <div className="mt-6 space-y-4">
                 <div className="flex items-start gap-3">

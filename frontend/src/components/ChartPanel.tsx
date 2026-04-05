@@ -13,6 +13,9 @@ import type { ChartRecommendation, ChartResponse } from '../types';
 
 interface ChartPanelProps {
   recommendations: ChartRecommendation[];
+  allRecommendations: ChartRecommendation[];
+  chartFilter: string;
+  onFilterChange: (value: string) => void;
   onSelectChart: (rec: ChartRecommendation) => Promise<void>;
   currentChart: ChartResponse | null;
   selectedRecommendation: ChartRecommendation | null;
@@ -23,6 +26,7 @@ const chartIcons: Record<string, React.ComponentType<{ className?: string }>> = 
   histogram: BarChart3,
   bar_chart: BarChart3,
   bar_chart_aggregated: BarChart3,
+  pie_chart: PieChart,
   line_chart: LineChart,
   line_chart_multi: LineChart,
   scatter: ScatterChart,
@@ -32,8 +36,25 @@ const chartIcons: Record<string, React.ComponentType<{ className?: string }>> = 
   heatmap: PieChart,
 };
 
+const chartTypeLabels: Record<string, string> = {
+  histogram: 'Histogram',
+  bar_chart: 'Bar Chart',
+  bar_chart_aggregated: 'Aggregated Bar Chart',
+  pie_chart: 'Pie Chart',
+  line_chart: 'Line Chart',
+  line_chart_multi: 'Multi-Line Chart',
+  scatter: 'Scatter Plot',
+  scatter_colored: 'Colored Scatter Plot',
+  area_chart: 'Area Chart',
+  boxplot: 'Boxplot',
+  heatmap: 'Heatmap',
+};
+
 export function ChartPanel({
   recommendations,
+  allRecommendations,
+  chartFilter,
+  onFilterChange,
   onSelectChart,
   currentChart,
   selectedRecommendation,
@@ -41,6 +62,10 @@ export function ChartPanel({
 }: ChartPanelProps) {
   const chartRef = useRef<HTMLDivElement>(null);
   const [chartError, setChartError] = useState<string | null>(null);
+
+  const availableChartTypes = Array.from(
+    new Set(allRecommendations.map((rec) => rec.chart_type))
+  );
 
   useEffect(() => {
     if (!currentChart || !chartRef.current) return;
@@ -135,49 +160,76 @@ export function ChartPanel({
           Recommended Charts
         </h3>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {recommendations.map((rec, index) => {
-            const Icon = chartIcons[rec.chart_type] || BarChart3;
-            const isSelected = selectedRecommendation?.title === rec.title;
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <label className="text-sm text-steel">Filter by chart type:</label>
+          <select
+            value={chartFilter}
+            onChange={(e) => onFilterChange(e.target.value)}
+            className="px-3 py-2 rounded-lg bg-navy border border-steel/30 text-silver text-sm focus:outline-none focus:border-teal"
+          >
+            <option value="all">All Charts</option>
+            {availableChartTypes.map((type) => (
+              <option key={type} value={type}>
+                {chartTypeLabels[type] || type.replace(/_/g, ' ')}
+              </option>
+            ))}
+          </select>
+        </div>
 
-            return (
-              <motion.button
-                key={`${rec.title}-${index}`}
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ delay: index * 0.05 }}
-                onClick={() => onSelectChart(rec)}
-                disabled={isLoading}
-                className={`
-                  p-4 rounded-xl text-left transition-all duration-200
-                  ${
-                    isSelected
-                      ? 'bg-teal/20 border-2 border-teal shadow-glow'
-                      : 'bg-navy/50 border border-steel/20 hover:border-steel/40 hover:bg-navy'
-                  }
-                  ${isLoading ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}
-                `}
-              >
-                <div className="flex items-start gap-3">
-                  <div
-                    className={`p-2 rounded-lg ${
-                      isSelected ? 'bg-teal/20' : 'bg-slate/20'
-                    }`}
-                  >
-                    <Icon className={`w-5 h-5 ${isSelected ? 'text-teal' : 'text-steel'}`} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {recommendations.length === 0 ? (
+            <div className="col-span-full p-6 rounded-xl bg-navy/40 border border-steel/20 text-center text-steel">
+              No chart recommendations match the selected filter.
+            </div>
+          ) : (
+            recommendations.map((rec, index) => {
+              const Icon = chartIcons[rec.chart_type] || BarChart3;
+              const isSelected = selectedRecommendation?.title === rec.title;
+
+              return (
+                <motion.button
+                  key={`${rec.title}-${index}`}
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ delay: index * 0.05 }}
+                  onClick={() => onSelectChart(rec)}
+                  disabled={isLoading}
+                  className={`
+                    p-4 rounded-xl text-left transition-all duration-200
+                    ${
+                      isSelected
+                        ? 'bg-teal/20 border-2 border-teal shadow-glow'
+                        : 'bg-navy/50 border border-steel/20 hover:border-steel/40 hover:bg-navy'
+                    }
+                    ${isLoading ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}
+                  `}
+                >
+                  <div className="flex items-start gap-3">
+                    <div
+                      className={`p-2 rounded-lg ${
+                        isSelected ? 'bg-teal/20' : 'bg-slate/20'
+                      }`}
+                    >
+                      <Icon className={`w-5 h-5 ${isSelected ? 'text-teal' : 'text-steel'}`} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className={`font-medium truncate ${isSelected ? 'text-teal' : 'text-silver'}`}>
+                        {rec.title}
+                      </p>
+                      <p className="text-sm text-steel mt-1 font-mono">
+                        {rec.chart_type.replace(/_/g, ' ')}
+                      </p>
+                      {rec.reason && (
+                        <p className="text-xs text-steel/80 mt-2 leading-relaxed">
+                          {rec.reason}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <p className={`font-medium truncate ${isSelected ? 'text-teal' : 'text-silver'}`}>
-                      {rec.title}
-                    </p>
-                    <p className="text-sm text-steel mt-1 font-mono">
-                      {rec.chart_type.replace(/_/g, ' ')}
-                    </p>
-                  </div>
-                </div>
-              </motion.button>
-            );
-          })}
+                </motion.button>
+              );
+            })
+          )}
         </div>
       </motion.div>
 

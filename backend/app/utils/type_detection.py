@@ -99,7 +99,7 @@ class TypeDetector:
             if pattern in col_lower:
                 try:
                     sample = series.dropna().head(10)
-                    pd.to_datetime(sample, infer_datetime_format=True)
+                    pd.to_datetime(sample)
                     return True
                 except:
                     pass
